@@ -30,3 +30,7 @@ end $$;
 drop trigger if exists records_guard on public.records;
 create trigger records_guard before insert or update on public.records
   for each row execute function public.records_guard();
+
+-- Permissões para o app (necessárias quando "Grant API access to new tables" não foi marcado)
+grant usage on schema public to authenticated;
+grant select, insert, update on public.records to authenticated;

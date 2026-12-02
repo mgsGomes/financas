@@ -9,6 +9,13 @@ Contas e cartões · receitas, despesas e transferências · pago/pendente · pa
 categorias editáveis · orçamento por categoria · gráfico por categoria · busca e filtros · tema claro/escuro ·
 backup em JSON.
 
+## Novidades da versão 2
+Cartão com bandeira, fechamento e vencimento (fatura aberta e botão Pagar) · lançamentos pendentes que não mexem no saldo ·
+saldo previsto do mês · gráficos (mês a mês, mês, ano) com filtro por categoria · cards da tela inicial personalizáveis
+(Mais → Personalizar cards) · ponto de milhar ao digitar · repetir (diário a anual) e despesa fixa · alertas de contas dentro do app ·
+"Incluir no saldo da tela inicial" por conta · objetivos, favoritas e frequência de gastos.
+Para atualizar: envie os arquivos novos ao GitHub (Add file → Upload files). Não é preciso rodar o SQL de novo.
+
 ## Instalação (uma vez, ~10 min, tudo grátis)
 
 ### 1) Banco na nuvem (Supabase)
