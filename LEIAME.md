@@ -1,0 +1,37 @@
+# Minhas Finanças — app pessoal (celular + computador)
+
+App de controle financeiro no estilo do Mobills. Funciona como PWA: o mesmo app roda no celular e no PC,
+guarda os dados **localmente em cada aparelho** (IndexedDB) e sincroniza pela nuvem quando há internet.
+Com o PC desligado ou sem internet, o app continua funcionando normalmente; ao reconectar, ele sincroniza sozinho.
+
+## O que tem
+Contas e cartões · receitas, despesas e transferências · pago/pendente · parcelas/repetição mensal ·
+categorias editáveis · orçamento por categoria · gráfico por categoria · busca e filtros · tema claro/escuro ·
+backup em JSON.
+
+## Instalação (uma vez, ~10 min, tudo grátis)
+
+### 1) Banco na nuvem (Supabase)
+1. Crie uma conta em supabase.com e um projeto novo.
+2. SQL Editor → New query → cole o conteúdo de `supabase.sql` → Run.
+3. Authentication → Providers → Email: para uso pessoal, desative "Confirm email" (assim você cria a conta direto no app).
+4. Project Settings → API: copie a **Project URL** e a chave **anon public**.
+
+### 2) Colocar o app no ar (precisa de HTTPS para instalar no celular)
+Qualquer hospedagem estática gratuita serve: Cloudflare Pages, Netlify (arrastar a pasta) ou GitHub Pages.
+Envie todos os arquivos desta pasta, exceto `supabase.sql` e este LEIAME, se preferir.
+
+### 3) Usar
+1. Abra o endereço no celular (Chrome/Android: menu → Instalar app; iPhone/Safari: Compartilhar → Tela de Início).
+2. No PC, abra o mesmo endereço no Chrome/Edge e clique no ícone de instalar na barra de endereço.
+3. Em **Mais → Sincronização**, em cada aparelho: cole a URL e a chave anon, use o mesmo e-mail e senha
+   (primeiro aparelho: "Criar conta"; os outros: "Entrar").
+
+## Como a sincronização funciona
+- Cada registro tem data de edição; se o mesmo item for alterado nos dois aparelhos, vale a edição mais recente.
+- Exclusões também sincronizam. Sincroniza ao abrir, ao voltar para o app, ao reconectar, 2 s após cada alteração e a cada minuto.
+- A chave anon é pública por desenho; quem protege seus dados é a regra de segurança por usuário (RLS) do `supabase.sql`.
+- Faça backup de vez em quando em Mais → Exportar JSON.
+
+## Teste rápido só no PC (sem nuvem)
+Dentro da pasta: `python3 -m http.server 8000` e abra http://localhost:8000
