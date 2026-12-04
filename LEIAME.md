@@ -62,3 +62,6 @@ Dentro da pasta: `python3 -m http.server 8000` e abra http://localhost:8000
 - Cartão de crédito não entra mais no "Saldo atual". O dinheiro só sai ao pagar a fatura. A "Previsto no fim do mês" desconta as faturas que vencem até o fim do mês.
 - Setas ‹ › do card azul da fatura trocam de fatura; botões "Voltar" e "Editar cartão" separados.
 - Tocar em "Receitas do mês" ou "Despesas do mês" na tela inicial abre a lista com filtros.
+
+## Versão 7
+- Lista de despesas do mês: compras do cartão aparecem como um registro por fatura (total, situação); tocar abre a fatura com todas as compras.

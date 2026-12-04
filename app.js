@@ -473,10 +473,18 @@ function viewList() {
   const inc = S.listKind === 'income', f = S.listFilter || 'all';
   const base = monthTxs(S.month).filter(t => t.type === (inc ? 'income' : 'expense'));
   const FIL = inc ? [['all', 'Todas'], ['done', 'Recebidas'], ['pend', 'A receber']] : [['all', 'Todas'], ['done', 'Pagas'], ['pend', 'A pagar'], ['card', 'Cartão']];
-  const ok = t => f === 'all' || (f === 'done' && isDone(t) && !isCardExp(t)) || (f === 'pend' && !isDone(t) && !isCardExp(t)) || (f === 'card' && isCardExp(t));
-  const rows = base.filter(ok).sort((a, b) => effDate(b).localeCompare(effDate(a)));
-  const tot = sum(base, t => t.amount), done = sum(base.filter(isDone), t => t.amount), shown = sum(rows, t => t.amount);
-  let last = '', h = ''; rows.forEach(t => { const ed = effDate(t); if (ed !== last) { h += `<div class="daytitle">${dayLabel(ed)}</div>`; last = ed; } h += txRow(t); });
+  // despesas no cartão viram um registro por fatura (com o total); o detalhe fica na tela da fatura
+  const plain = inc ? base : base.filter(t => !isCardExp(t)), grp = {};
+  if (!inc) base.filter(isCardExp).forEach(t => { const a = getRec(t.accountId), k = invKeyTx(a, t), g = (grp[a.id + '|' + k] ||= { a, key: k, v: 0, n: 0 }); g.v += +t.amount; g.n++; });
+  const invs = Object.values(grp).map(g => { const i = invoice(g.a, g.key), quit = i.total > 0 && i.remaining < 0.005; return { ...g, inv: i, quit, date: i.due || i.close, kind: 'inv' }; });
+  const items = [...plain.map(t => ({ kind: 'tx', t, date: effDate(t), quit: isDone(t) })), ...invs];
+  const ok = x => f === 'all' || (f === 'done' && x.kind === 'tx' && x.quit) || (f === 'done' && x.kind === 'inv' && x.quit) || (f === 'pend' && !x.quit) || (f === 'card' && x.kind === 'inv');
+  const rows = items.filter(ok).sort((x, y) => y.date.localeCompare(x.date));
+  const val = x => x.kind === 'tx' ? +x.t.amount : x.v;
+  const tot = sum(items, val), done = sum(items.filter(x => x.quit), val), shown = sum(rows, val);
+  const invRow = x => { const i = x.inv, partial = i.total - x.v > 0.005, st = x.quit ? ['Paga', 'ok'] : i.due && i.due < today() && i.close < today() ? ['Vencida', 'err'] : i.close < today() ? ['Fechada', ''] : ['Aberta', ''];
+    return `<div class="item" data-a="open-invoice" data-id="${x.a.id}" data-key="${x.key}" data-from="list"><div class="ico" style="background:${x.a.color}22">💳</div><div class="mid"><b>Fatura de ${invName(x.a, x.key)} · ${esc(x.a.name)}</b><small>${x.n} compra${x.n === 1 ? '' : 's'} · fecha ${dmy(i.close)}${i.due ? ' · vence ' + dmy(i.due) : ''}</small>${partial ? `<small class="muted">parte da fatura (total ${brl(i.total)})</small>` : ''}</div><div class="val exp">− ${brl(x.v)}<small><span class="chip ${st[1]}">${st[0]}</span></small></div></div>`; };
+  let last = '', h = ''; rows.forEach(x => { if (x.date !== last) { h += `<div class="daytitle">${dayLabel(x.date)}</div>`; last = x.date; } h += x.kind === 'tx' ? txRow(x.t) : invRow(x); });
   return `<div class="top" style="padding-bottom:22px"><div class="invtop"><button class="backbtn" data-a="list-back">← Início</button></div>${monthBar()}<h1>${inc ? 'Receitas' : 'Despesas'} do mês</h1><div class="bal">${brl(tot)}<small>${inc ? 'Recebido' : 'Pago'} ${brl(done)}${tot - done > 0.005 ? ` · ${inc ? 'a receber' : 'a pagar'} ${brl(tot - done)}` : ''}</small></div></div>
   <div class="chips">${FIL.map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-a="lfilter" data-f="${k}">${l}</button>`).join('')}</div>
   <div class="wrap plain"><div class="card"><div class="list">${rows.length ? h : '<div class="empty">Nada por aqui.</div>'}</div>${f !== 'all' && rows.length ? `<small class="muted">Total do filtro: ${brl(shown)}</small>` : ''}</div></div>`;
@@ -902,7 +910,7 @@ document.addEventListener('click', async e => {
     case 'lock-now': showLock(); break;
     case 'bio-on': bioRegister(); break;
     case 'bio-off': { const lk = getLock(); lk.bioId = null; setLock(lk); render(); toast('Biometria desativada'); break; }
-    case 'open-invoice': { const ac = getRec(id); if (!ac) break; S.invAcc = id; S.invKey = urgentKey(ac); S.prevView = S.view === 'invoice' ? S.prevView : S.view; S.view = 'invoice'; render(); window.scrollTo(0, 0); break; }
+    case 'open-invoice': { const ac = getRec(id); if (!ac) break; S.invAcc = id; S.invKey = el.dataset.key || urgentKey(ac); S.prevView = S.view === 'invoice' ? S.prevView : S.view; S.view = 'invoice'; render(); window.scrollTo(0, 0); break; }
     case 'inv-back': S.view = S.prevView || 'acc'; render(); break;
     case 'open-list': S.listKind = el.dataset.k; S.listFilter = 'all'; S.view = 'list'; render(); window.scrollTo(0, 0); break;
     case 'list-back': S.view = 'home'; render(); break;
