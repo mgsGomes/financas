@@ -55,3 +55,10 @@ Envie todos os arquivos desta pasta, exceto `supabase.sql` e este LEIAME, se pre
 
 ## Teste rápido só no PC (sem nuvem)
 Dentro da pasta: `python3 -m http.server 8000` e abra http://localhost:8000
+
+## Versão 6
+- Faturas são nomeadas pelo mês do vencimento (ex.: fecha 26/11, vence 07/12 = "Fatura de Dezembro").
+- Ao abrir um cartão, a tela mostra a fatura mais urgente (fechada e não paga); lista com todas as faturas.
+- Cartão de crédito não entra mais no "Saldo atual". O dinheiro só sai ao pagar a fatura. A "Previsto no fim do mês" desconta as faturas que vencem até o fim do mês.
+- Setas ‹ › do card azul da fatura trocam de fatura; botões "Voltar" e "Editar cartão" separados.
+- Tocar em "Receitas do mês" ou "Despesas do mês" na tela inicial abre a lista com filtros.

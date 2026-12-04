@@ -128,7 +128,7 @@ async function seedDefaults() {
 const ACC_TYPES = { wallet: 'Carteira', bank: 'Conta bancária', savings: 'Poupança / Investimento', card: 'Cartão de crédito' };
 const BRANDS = ['Visa', 'Mastercard', 'Elo', 'American Express', 'Hipercard', 'Outra'];
 const accounts = () => list('accounts').sort((a, b) => a.name.localeCompare(b.name));
-const inHome = a => !a.archived && a.inHome !== false;
+const inHome = a => !a.archived && a.type !== 'card' && a.inHome !== false;
 const cats = kind => list('categories').filter(c => !kind || c.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
 const txs = () => list('transactions');
 function balances() {
@@ -150,6 +150,10 @@ function forecastEnd(k) {
     const ain = a && inHome(a), bin = bb && inHome(bb);
     if (t.type === 'income') { if (ain) v += x; } else if (t.type === 'expense') { if (ain) v -= x; }
     else if (t.type === 'transfer') { if (ain && !bin) v -= x; if (!ain && bin) v += x; }
+  });
+  cardAccounts().forEach(a => {
+    const cur = invKeyOf(a, today());
+    for (let i = -12; i <= 12; i++) { const inv = invoice(a, shiftMonth(cur, i)); if (inv.due && inv.due <= end && inv.remaining > 0.005) v -= inv.remaining; }
   });
   return v;
 }
@@ -183,6 +187,16 @@ function invoice(a, key) {
     - sum(all.filter(t => t.accountId === a.id && t.type === 'income' && invKeyTx(a, t) === key), t => t.amount);
   const paid = sum(all.filter(t => t.type === 'transfer' && t.toAccountId === a.id && t.date > cl && t.date <= nx), t => t.amount);
   return { key, total, paid, remaining: Math.max(0, total - paid), close: cl, due: dueDate(a, key) };
+}
+// fatura é nomeada pelo mês em que vence (sem vencimento definido, pelo mês de fechamento)
+const invDueKey = (a, key) => { const d = dueDate(a, key); return d ? d.slice(0, 7) : key; };
+const invName = (a, key) => monthName(invDueKey(a, key));
+const invMon = (a, key) => MON[+invDueKey(a, key).slice(5, 7) - 1];
+// fatura mais urgente: a mais antiga já fechada e ainda não paga; senão a atual
+function urgentKey(a) {
+  const t0 = today(), cur = invKeyOf(a, t0);
+  for (let i = -12; i < 0; i++) { const inv = invoice(a, shiftMonth(cur, i)); if (inv.close <= t0 && inv.total > 0.005 && inv.remaining > 0.005) return inv.key; }
+  return cur;
 }
 const cardAccounts = () => accounts().filter(a => a.type === 'card' && !a.archived);
 // compra no cartão não tem "pago/pendente": quem fica pendente é a fatura
@@ -279,7 +293,7 @@ function txRow(t) {
   const cx = isCardExp(t), ca = cx ? getRec(t.accountId) : null;
   const late = !cx && !t.paid && t.date < today();
   const st = cx || t.paid ? '' : late ? ' · <span class="exp">atrasada</span>' : ' · <span class="warn">pendente</span>';
-  const invTag = cx ? ` · fatura de ${MON[+invKeyTx(ca, t).slice(5, 7) - 1]}` : (effDate(t) !== t.date ? ' · fatura de ' + MON[+effDate(t).slice(5, 7) - 1] : '');
+  const invTag = cx ? ` · fatura de ${invMon(ca, invKeyTx(ca, t))}` : (effDate(t) !== t.date ? ' · fatura de ' + MON[+effDate(t).slice(5, 7) - 1] : '');
   return `<div class="item ${cx || t.paid ? '' : 'pend'}" data-a="edit-tx" data-id="${t.id}">
     <div class="ico" style="background:${color}22">${icon}</div>
     <div class="mid"><b>${esc(t.desc || (c ? c.name : 'Lançamento'))}</b><small>${sub}</small></div>
@@ -314,7 +328,7 @@ const CARD_DEFS = {
     const cs = cardAccounts(), t0 = today();
     const row = a => {
       const cur = invKeyOf(a, t0), open = invoice(a, cur), prev = invoice(a, shiftMonth(cur, -1)); const closedDue = prev.close <= t0 && prev.remaining > 0.005;
-      return `<div class="item" data-a="open-invoice" data-id="${a.id}"><div class="ico" style="background:${a.color}22">💳</div><div class="mid"><b>${esc(a.name)}</b><small>${esc(cardSub(a)) || 'Defina fechamento e vencimento'}</small><small>Fatura aberta (${monthName(cur)}): <b>${brl(open.total)}</b>${open.due ? ` · vence ${dmy(open.due)}` : ''}</small>${closedDue ? `<small class="warn">Fechada: ${brl(prev.remaining)} a pagar${prev.due ? ' até ' + dmy(prev.due) : ''}</small>` : ''}</div>
+      return `<div class="item" data-a="open-invoice" data-id="${a.id}"><div class="ico" style="background:${a.color}22">💳</div><div class="mid"><b>${esc(a.name)}</b><small>${esc(cardSub(a)) || 'Defina fechamento e vencimento'}</small><small>Fatura aberta (${invName(a, cur)}): <b>${brl(open.total)}</b>${open.due ? ` · vence ${dmy(open.due)}` : ''}</small>${closedDue ? `<small class="warn">Fechada: ${brl(prev.remaining)} a pagar${prev.due ? ' até ' + dmy(prev.due) : ''}</small>` : ''}</div>
         <button class="btn sm" data-a="pay-invoice" data-id="${a.id}" data-key="${closedDue ? prev.key : cur}">Pagar</button></div>`;
     };
     return `<div class="card"><h3>Cartões de crédito</h3><div class="list">${cs.length ? cs.map(row).join('') : '<div class="empty">Nenhum cartão. <a href="#" data-a="new-card" class="lnk">Adicionar cartão</a></div>'}</div></div>`;
@@ -370,8 +384,8 @@ function viewHome() {
   return `<div class="top">${monthBar()}<h1>Saldo atual</h1><div class="bal">${brl(total)}<small>Previsto no fim do mês: ${brl(fc)}</small><small>${syncChip()}</small></div></div>
   <div class="wrap">
     <div class="row2">
-      <div class="card kpi"><small>Receitas do mês</small><b class="inc">${brl(sums.inc)}</b>${sums.inc > sums.incPaid ? `<small class="muted">a receber ${brl(sums.inc - sums.incPaid)}</small>` : ''}</div>
-      <div class="card kpi"><small>Despesas do mês</small><b class="exp">${brl(sums.exp)}</b>${sums.exp > sums.expPaid ? `<small class="muted">a pagar ${brl(sums.exp - sums.expPaid)}</small>` : ''}</div>
+      <div class="card kpi tap" data-a="open-list" data-k="income"><small>Receitas do mês</small><b class="inc">${brl(sums.inc)}</b>${sums.inc > sums.incPaid ? `<small class="muted">a receber ${brl(sums.inc - sums.incPaid)}</small>` : ''}</div>
+      <div class="card kpi tap" data-a="open-list" data-k="expense"><small>Despesas do mês</small><b class="exp">${brl(sums.exp)}</b>${sums.exp > sums.expPaid ? `<small class="muted">a pagar ${brl(sums.exp - sums.expPaid)}</small>` : ''}</div>
     </div>
     <div class="cardgrid">${cards || '<div class="card empty">Nenhum card ativo. Em Mais → Cards da tela inicial você escolhe o que mostrar.</div>'}</div>
   </div>`;
@@ -407,7 +421,7 @@ function viewAcc() {
     let right = `${brl(bal[a.id])}`, extra = '';
     if (a.type === 'card') { const open = invoice(a, invKeyOf(a, t0)); right = `${brl(open.total)}<small>fatura aberta</small>`; extra = `<small>${esc(cardSub(a))}</small>`; }
     return `<div class="item" data-a="${a.type === 'card' ? 'open-invoice' : 'edit-acc'}" data-id="${a.id}"><div class="ico" style="background:${a.color}22">${accIcon(a)}</div>
-    <div class="mid"><b>${esc(a.name)}${a.archived ? ' (arquivada)' : ''}</b><small>${ACC_TYPES[a.type]}${a.inHome === false ? ' · fora do saldo total' : ''}</small>${extra}</div>
+    <div class="mid"><b>${esc(a.name)}${a.archived ? ' (arquivada)' : ''}</b><small>${ACC_TYPES[a.type]}${a.inHome === false && a.type !== 'card' ? ' · fora do saldo total' : ''}</small>${extra}</div>
     <div class="val ${a.type !== 'card' && bal[a.id] < 0 ? 'exp' : ''}">${right}</div></div>`;
   };
   return `<div class="top" style="padding-bottom:22px"><h1>Saldo total (contas somadas na tela inicial)</h1><div class="bal">${brl(totalHome())}</div></div>
@@ -455,6 +469,18 @@ function viewCharts() {
   </div>`;
 }
 
+function viewList() {
+  const inc = S.listKind === 'income', f = S.listFilter || 'all';
+  const base = monthTxs(S.month).filter(t => t.type === (inc ? 'income' : 'expense'));
+  const FIL = inc ? [['all', 'Todas'], ['done', 'Recebidas'], ['pend', 'A receber']] : [['all', 'Todas'], ['done', 'Pagas'], ['pend', 'A pagar'], ['card', 'Cartão']];
+  const ok = t => f === 'all' || (f === 'done' && isDone(t) && !isCardExp(t)) || (f === 'pend' && !isDone(t) && !isCardExp(t)) || (f === 'card' && isCardExp(t));
+  const rows = base.filter(ok).sort((a, b) => effDate(b).localeCompare(effDate(a)));
+  const tot = sum(base, t => t.amount), done = sum(base.filter(isDone), t => t.amount), shown = sum(rows, t => t.amount);
+  let last = '', h = ''; rows.forEach(t => { const ed = effDate(t); if (ed !== last) { h += `<div class="daytitle">${dayLabel(ed)}</div>`; last = ed; } h += txRow(t); });
+  return `<div class="top" style="padding-bottom:22px"><div class="invtop"><button class="backbtn" data-a="list-back">← Início</button></div>${monthBar()}<h1>${inc ? 'Receitas' : 'Despesas'} do mês</h1><div class="bal">${brl(tot)}<small>${inc ? 'Recebido' : 'Pago'} ${brl(done)}${tot - done > 0.005 ? ` · ${inc ? 'a receber' : 'a pagar'} ${brl(tot - done)}` : ''}</small></div></div>
+  <div class="chips">${FIL.map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-a="lfilter" data-f="${k}">${l}</button>`).join('')}</div>
+  <div class="wrap plain"><div class="card"><div class="list">${rows.length ? h : '<div class="empty">Nada por aqui.</div>'}</div>${f !== 'all' && rows.length ? `<small class="muted">Total do filtro: ${brl(shown)}</small>` : ''}</div></div>`;
+}
 function viewInvoice() {
   const a = getRec(S.invAcc); if (!a) { S.view = 'acc'; return viewAcc(); }
   const key = S.invKey, inv = invoice(a, key), t0 = today(), nx = closeDate(a, shiftMonth(key, 1));
@@ -463,13 +489,18 @@ function viewInvoice() {
   const quit = inv.total > 0 && inv.remaining < 0.005, late = !quit && inv.due && inv.due < t0 && inv.close < t0;
   const status = quit ? 'Paga' : late ? 'Vencida' : inv.close < t0 ? 'Fechada' : 'Aberta';
   const chip = quit ? 'ok' : late ? 'err' : '';
-  return `<div class="top"><div class="monthbar"><button data-a="inv-back" aria-label="Voltar">‹</button><b>${esc(a.name)}${a.brand ? ' · ' + esc(a.brand) : ''}</b><button data-a="edit-acc" data-id="${a.id}" aria-label="Editar cartão">✎</button></div>
-    <h1>Fatura de ${monthName(key)}</h1><div class="bal">${brl(inv.total)}<small>Fecha em ${dmy(inv.close)} · Vence em ${inv.due ? dmy(inv.due) : 'defina o dia no cartão'}</small><small>${status}${inv.paid > 0 ? ` · pago ${brl(inv.paid)}` : ''}${!quit && inv.total > 0 ? ` · falta ${brl(inv.remaining)}` : ''}</small></div></div>
+  // todas as faturas do cartão (do primeiro lançamento até a última parcela)
+  const cur = invKeyOf(a, t0); const ks = txs().filter(t => t.accountId === a.id && t.type !== 'transfer').map(t => invKeyTx(a, t)); ks.push(cur, key);
+  const lo = ks.reduce((m, k) => k < m ? k : m), hi = ks.reduce((m, k) => k > m ? k : m); const all = []; for (let k = hi; k >= lo && all.length < 60; k = shiftMonth(k, -1)) all.push(invoice(a, k));
+  const stOf = i => i.total > 0 && i.remaining < 0.005 ? ['Paga', 'ok'] : i.due && i.due < t0 && i.close < t0 && i.total > 0 ? ['Vencida', 'err'] : i.close < t0 ? ['Fechada', ''] : ['Aberta', ''];
+  return `<div class="top"><div class="invtop"><button class="backbtn" data-a="inv-back">← Voltar</button><button class="backbtn" data-a="edit-acc" data-id="${a.id}">✎ Editar cartão</button></div>
+    <div class="monthbar"><button data-a="iprev" aria-label="Fatura anterior">‹</button><b>${esc(a.name)}${a.brand ? ' · ' + esc(a.brand) : ''}</b><button data-a="inext" aria-label="Próxima fatura">›</button></div>
+    <h1>Fatura de ${invName(a, key)}</h1><div class="bal">${brl(inv.total)}<small>Fecha em ${dmy(inv.close)} · Vence em ${inv.due ? dmy(inv.due) : 'defina o dia no cartão'}</small><small>${status}${inv.paid > 0 ? ` · pago ${brl(inv.paid)}` : ''}${!quit && inv.total > 0 ? ` · falta ${brl(inv.remaining)}` : ''}</small></div></div>
   <div class="wrap">
-    <div class="card invnav"><button class="btn sm" data-a="iprev">‹ ${monthName(shiftMonth(key, -1))}</button><span class="chip ${chip}">${status}</span><button class="btn sm" data-a="inext">${monthName(shiftMonth(key, 1))} ›</button></div>
     ${!quit && inv.total > 0 ? `<button class="btn primary big" data-a="pay-invoice" data-id="${a.id}" data-key="${key}">Pagar fatura · ${brl(inv.remaining)}</button>` : ''}
     <div class="card"><h3>Compras desta fatura <small>${items.length}</small></h3><div class="list">${items.length ? items.map(txRow).join('') : '<div class="empty">Nenhuma compra nesta fatura.</div>'}</div></div>
     ${pays.length ? `<div class="card"><h3>Pagamentos</h3><div class="list">${pays.map(txRow).join('')}</div></div>` : ''}
+    <div class="card"><h3>Todas as faturas</h3><div class="list">${all.map(i => { const [l, c] = stOf(i); return `<div class="item ${i.key === key ? 'cur' : ''}" data-a="inv-open" data-key="${i.key}"><div class="mid"><b>${invName(a, i.key)}</b><small>fecha ${dmy(i.close)}${i.due ? ' · vence ' + dmy(i.due) : ''}</small></div><div class="val">${brl(i.total)}<small><span class="chip ${c}">${l}</span></small></div></div>`; }).join('')}</div></div>
   </div>`;
 }
 function syncChip() {
@@ -506,8 +537,8 @@ function viewMore() {
 }
 
 function render() {
-  const views = { home: viewHome, tx: viewTx, charts: viewCharts, budget: viewBudget, acc: viewAcc, more: viewMore, invoice: viewInvoice };
-  const act = S.view === 'invoice' ? 'acc' : S.view;
+  const views = { home: viewHome, tx: viewTx, charts: viewCharts, budget: viewBudget, acc: viewAcc, more: viewMore, invoice: viewInvoice, list: viewList };
+  const act = S.view === 'invoice' ? 'acc' : S.view === 'list' ? 'home' : S.view;
   $('#main').innerHTML = views[S.view]();
   $('#bnav').innerHTML = NAV.map(([k, i, l]) => `<button class="${act === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
   $('#nav').innerHTML = NAV.map(([k, i, l]) => `<button class="${act === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
@@ -615,12 +646,12 @@ function accModal(a) {
       <div class="row2"><label class="f">Dia do fechamento<select name="closingDay">${days(a.closingDay)}</select></label><label class="f">Dia do pagamento<select name="dueDay">${days(a.dueDay)}</select></label></div></div>
     <label class="f"><span id="lbl-init">Saldo inicial</span><input class="money" name="initial" inputmode="decimal" value="${fmtInput(a.initial)}" placeholder="0,00"></label>
     <label class="f">Cor<input name="color" type="color" value="${a.color}"></label>
-    <label class="chk"><input type="checkbox" name="inHome" ${a.inHome !== false ? 'checked' : ''}> Incluir no saldo da tela inicial</label>
+    <label class="chk" id="inhomerow"><input type="checkbox" name="inHome" ${a.inHome !== false ? 'checked' : ''}> Incluir no saldo da tela inicial</label><p class="muted" id="cardnote2" style="font-size:13px;margin:0 0 8px;display:none">Cartão de crédito não entra no saldo: o dinheiro só sai quando você paga a fatura.</p>
     ${isNew ? '' : `<label class="chk"><input type="checkbox" name="archived" ${a.archived ? 'checked' : ''}> Arquivar (esconde a conta)</label><p class="muted" style="font-size:13px">Saldo atual: ${brl(bal)}</p>`}`, {
     onDelete: isNew ? null : () => { if (txs().some(t => t.accountId === a.id || t.toAccountId === a.id)) { toast('Há lançamentos nesta conta. Arquive em vez de excluir.'); return false; } del(a.id); },
     onSubmit: fd => { const type = fd.get('type'); save('accounts', { name: fd.get('name').trim(), type, initial: parseMoney(fd.get('initial')), color: fd.get('color'), archived: fd.get('archived') === 'on', inHome: fd.get('inHome') === 'on', brand: type === 'card' ? fd.get('brand') : '', closingDay: type === 'card' ? fd.get('closingDay') : '', dueDay: type === 'card' ? fd.get('dueDay') : '' }, a.id); },
   });
-  const upd = () => { const c = f.type.value === 'card'; f.querySelector('.card-opts').classList.toggle('hide', !c); $('#lbl-init').textContent = c ? 'Fatura/saldo inicial (negativo = dívida)' : 'Saldo inicial'; };
+  const upd = () => { const c = f.type.value === 'card'; f.querySelector('.card-opts').classList.toggle('hide', !c); $('#inhomerow').style.display = c ? 'none' : ''; $('#cardnote2').style.display = c ? '' : 'none'; $('#lbl-init').textContent = c ? 'Fatura/saldo inicial (negativo = dívida)' : 'Saldo inicial'; };
   f.type.onchange = upd; upd();
 }
 const ICON_GROUPS = [
@@ -871,8 +902,12 @@ document.addEventListener('click', async e => {
     case 'lock-now': showLock(); break;
     case 'bio-on': bioRegister(); break;
     case 'bio-off': { const lk = getLock(); lk.bioId = null; setLock(lk); render(); toast('Biometria desativada'); break; }
-    case 'open-invoice': { const ac = getRec(id); if (!ac) break; S.invAcc = id; S.invKey = invKeyOf(ac, today()); S.prevView = S.view === 'invoice' ? S.prevView : S.view; S.view = 'invoice'; render(); window.scrollTo(0, 0); break; }
+    case 'open-invoice': { const ac = getRec(id); if (!ac) break; S.invAcc = id; S.invKey = urgentKey(ac); S.prevView = S.view === 'invoice' ? S.prevView : S.view; S.view = 'invoice'; render(); window.scrollTo(0, 0); break; }
     case 'inv-back': S.view = S.prevView || 'acc'; render(); break;
+    case 'open-list': S.listKind = el.dataset.k; S.listFilter = 'all'; S.view = 'list'; render(); window.scrollTo(0, 0); break;
+    case 'list-back': S.view = 'home'; render(); break;
+    case 'lfilter': S.listFilter = el.dataset.f; render(); break;
+    case 'inv-open': S.invKey = el.dataset.key; render(); window.scrollTo(0, 0); break;
     case 'iprev': S.invKey = shiftMonth(S.invKey, -1); render(); break;
     case 'inext': S.invKey = shiftMonth(S.invKey, 1); render(); break;
     case 'nav': { S.view = el.dataset.v; render(); window.scrollTo(0, 0); const m = $('#main'); m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); break; }

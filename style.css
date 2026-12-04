@@ -218,3 +218,12 @@ body.locked #app,body.locked .modal,body.locked .toast{display:none!important}
 }
 .logo{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#60a5fa,#2563eb);display:inline-grid;place-items:center;font-size:12px;font-weight:800;color:#fff}
 .invnav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px}
+
+/* v6 */
+.invtop{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px}
+.backbtn{background:transparent;border:1px solid rgba(255,255,255,.45);color:#fff;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+.backbtn:active{background:rgba(255,255,255,.22)}
+.kpi.tap{cursor:pointer;transition:.15s}
+.kpi.tap:active{transform:scale(.98)}
+.kpi.tap::after{content:'›';float:right;margin-top:-34px;color:var(--muted);font-size:20px}
+.item.cur{background:var(--surface2);border-radius:12px}
