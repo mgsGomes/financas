@@ -134,7 +134,7 @@ const txs = () => list('transactions');
 function balances() {
   const b = {}; accounts().forEach(a => b[a.id] = Number(a.initial) || 0);
   txs().forEach(t => {
-    if (!t.paid) return; const v = Number(t.amount) || 0;
+    if (!isDone(t)) return; const v = Number(t.amount) || 0;
     if (t.type === 'expense' && t.accountId in b) b[t.accountId] -= v;
     else if (t.type === 'income' && t.accountId in b) b[t.accountId] += v;
     else if (t.type === 'transfer') { if (t.accountId in b) b[t.accountId] -= v; if (t.toAccountId in b) b[t.toAccountId] += v; }
@@ -146,7 +146,7 @@ const totalHome = () => { const b = balances(); return sum(accounts().filter(inH
 function forecastEnd(k) {
   const end = k + '-31'; let v = totalHome();
   txs().forEach(t => {
-    if (t.paid || t.date > end) return; const x = +t.amount; const a = getRec(t.accountId), bb = getRec(t.toAccountId);
+    if (isDone(t) || t.date > end) return; const x = +t.amount; const a = getRec(t.accountId), bb = getRec(t.toAccountId);
     const ain = a && inHome(a), bin = bb && inHome(bb);
     if (t.type === 'income') { if (ain) v += x; } else if (t.type === 'expense') { if (ain) v -= x; }
     else if (t.type === 'transfer') { if (ain && !bin) v -= x; if (!ain && bin) v += x; }
@@ -159,12 +159,12 @@ const byInvoice = () => prefs().byInvoice === true;
 function effDate(t) {
   if (t.type !== 'expense' || !byInvoice()) return t.date;
   const a = getRec(t.accountId); if (!a || a.type !== 'card' || !a.closingDay) return t.date;
-  const key = invKeyOf(a, t.date); return dueDate(a, key) || closeDate(a, key);
+  const key = invKeyTx(a, t); return dueDate(a, key) || closeDate(a, key);
 }
 const monthTxs = k => txs().filter(t => t.date && effDate(t).startsWith(k));
 function monthSums(k) {
   const m = monthTxs(k); const inc = m.filter(t => t.type === 'income'), exp = m.filter(t => t.type === 'expense');
-  return { inc: sum(inc, t => t.amount), exp: sum(exp, t => t.amount), incPaid: sum(inc.filter(t => t.paid), t => t.amount), expPaid: sum(exp.filter(t => t.paid), t => t.amount), get bal() { return this.inc - this.exp; } };
+  return { inc: sum(inc, t => t.amount), exp: sum(exp, t => t.amount), incPaid: sum(inc.filter(isDone), t => t.amount), expPaid: sum(exp.filter(isDone), t => t.amount), get bal() { return this.inc - this.exp; } };
 }
 function spentByCat(k) {
   const m = {}; monthTxs(k).filter(t => t.type === 'expense').forEach(t => { const c = t.categoryId || '_'; m[c] = (m[c] || 0) + +t.amount; }); return m;
@@ -179,17 +179,23 @@ function dueDate(a, key) {
 }
 function invoice(a, key) {
   const all = txs(); const cl = closeDate(a, key), nx = closeDate(a, shiftMonth(key, 1));
-  const total = sum(all.filter(t => t.accountId === a.id && t.type === 'expense' && invKeyOf(a, t.date) === key), t => t.amount)
-    - sum(all.filter(t => t.accountId === a.id && t.type === 'income' && invKeyOf(a, t.date) === key), t => t.amount);
+  const total = sum(all.filter(t => t.accountId === a.id && t.type === 'expense' && invKeyTx(a, t) === key), t => t.amount)
+    - sum(all.filter(t => t.accountId === a.id && t.type === 'income' && invKeyTx(a, t) === key), t => t.amount);
   const paid = sum(all.filter(t => t.type === 'transfer' && t.toAccountId === a.id && t.date > cl && t.date <= nx), t => t.amount);
   return { key, total, paid, remaining: Math.max(0, total - paid), close: cl, due: dueDate(a, key) };
 }
 const cardAccounts = () => accounts().filter(a => a.type === 'card' && !a.archived);
+// compra no cartão não tem "pago/pendente": quem fica pendente é a fatura
+function isCardExp(t) { if (t.type !== 'expense') return false; const a = getRec(t.accountId); return !!a && a.type === 'card'; }
+// "realizado": compra no cartão conta quando a data chega; as demais dependem do marcador de pago
+function isDone(t) { return isCardExp(t) ? t.date <= today() : !!t.paid; }
+// fatura da compra: parcelas guardam a fatura exata (evita erro de fim de mês)
+const invKeyTx = (a, t) => (t.invKey && t.accountId === a.id ? t.invKey : invKeyOf(a, t.date));
 
 // ---------- alertas (só dentro do app) ----------
 function alerts() {
   const t0 = today(), out = [];
-  txs().filter(t => !t.paid && t.type !== 'transfer').forEach(t => {
+  txs().filter(t => !t.paid && t.type !== 'transfer' && !isCardExp(t)).forEach(t => {
     const d = diffDays(t.date, t0); const rem = t.remind;
     if (d < 0) out.push({ kind: 'tx', t, d, label: `${t.type === 'income' ? 'Receita atrasada' : 'Atrasada'} há ${-d} dia${d === -1 ? '' : 's'}`, cls: 'exp' });
     else if (d === 0) out.push({ kind: 'tx', t, d, label: t.type === 'income' ? 'Recebe hoje' : 'Vence hoje', cls: 'warn' });
@@ -270,13 +276,15 @@ function txRow(t) {
   const sub = isT ? `${esc(a?.name || '?')} → ${esc(to?.name || '?')}` : `${esc(c?.name || 'Sem categoria')} · ${esc(a?.name || '?')}`;
   const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : '';
   const cls = t.type === 'income' ? 'inc' : t.type === 'expense' ? 'exp' : '';
-  const late = !t.paid && t.date < today();
-  const st = t.paid ? '' : late ? ' · <span class="exp">atrasada</span>' : ' · <span class="warn">pendente</span>';
-  return `<div class="item ${t.paid ? '' : 'pend'}" data-a="edit-tx" data-id="${t.id}">
+  const cx = isCardExp(t), ca = cx ? getRec(t.accountId) : null;
+  const late = !cx && !t.paid && t.date < today();
+  const st = cx || t.paid ? '' : late ? ' · <span class="exp">atrasada</span>' : ' · <span class="warn">pendente</span>';
+  const invTag = cx ? ` · fatura de ${MON[+invKeyTx(ca, t).slice(5, 7) - 1]}` : (effDate(t) !== t.date ? ' · fatura de ' + MON[+effDate(t).slice(5, 7) - 1] : '');
+  return `<div class="item ${cx || t.paid ? '' : 'pend'}" data-a="edit-tx" data-id="${t.id}">
     <div class="ico" style="background:${color}22">${icon}</div>
     <div class="mid"><b>${esc(t.desc || (c ? c.name : 'Lançamento'))}</b><small>${sub}</small></div>
-    <div class="val ${cls}">${sign} ${brl(t.amount)}<small>${dmy(t.date)}${effDate(t) !== t.date ? ' · fatura de ' + MON[+effDate(t).slice(5, 7) - 1] : ''}${st}</small></div>
-    <button class="dot ${t.paid ? 'ok' : ''}" data-a="toggle-paid" data-id="${t.id}" title="${t.paid ? 'Pago/recebido' : 'Pendente: toque para marcar como pago'}">${t.paid ? '✓' : ''}</button>
+    <div class="val ${cls}">${sign} ${brl(t.amount)}<small>${dmy(t.date)}${invTag}${st}</small></div>
+    ${cx ? '' : `<button class="dot ${t.paid ? 'ok' : ''}" data-a="toggle-paid" data-id="${t.id}" title="${t.paid ? 'Pago/recebido' : 'Pendente: toque para marcar como pago'}">${t.paid ? '✓' : ''}</button>`}
   </div>`;
 }
 function budRow(b) {
@@ -306,7 +314,7 @@ const CARD_DEFS = {
     const cs = cardAccounts(), t0 = today();
     const row = a => {
       const cur = invKeyOf(a, t0), open = invoice(a, cur), prev = invoice(a, shiftMonth(cur, -1)); const closedDue = prev.close <= t0 && prev.remaining > 0.005;
-      return `<div class="item" data-a="edit-acc" data-id="${a.id}"><div class="ico" style="background:${a.color}22">💳</div><div class="mid"><b>${esc(a.name)}</b><small>${esc(cardSub(a)) || 'Defina fechamento e vencimento'}</small><small>Fatura aberta (${monthName(cur)}): <b>${brl(open.total)}</b>${open.due ? ` · vence ${dmy(open.due)}` : ''}</small>${closedDue ? `<small class="warn">Fechada: ${brl(prev.remaining)} a pagar${prev.due ? ' até ' + dmy(prev.due) : ''}</small>` : ''}</div>
+      return `<div class="item" data-a="open-invoice" data-id="${a.id}"><div class="ico" style="background:${a.color}22">💳</div><div class="mid"><b>${esc(a.name)}</b><small>${esc(cardSub(a)) || 'Defina fechamento e vencimento'}</small><small>Fatura aberta (${monthName(cur)}): <b>${brl(open.total)}</b>${open.due ? ` · vence ${dmy(open.due)}` : ''}</small>${closedDue ? `<small class="warn">Fechada: ${brl(prev.remaining)} a pagar${prev.due ? ' até ' + dmy(prev.due) : ''}</small>` : ''}</div>
         <button class="btn sm" data-a="pay-invoice" data-id="${a.id}" data-key="${closedDue ? prev.key : cur}">Pagar</button></div>`;
     };
     return `<div class="card"><h3>Cartões de crédito</h3><div class="list">${cs.length ? cs.map(row).join('') : '<div class="empty">Nenhum cartão. <a href="#" data-a="new-card" class="lnk">Adicionar cartão</a></div>'}</div></div>`;
@@ -370,7 +378,7 @@ function viewHome() {
 }
 function filteredTxs() {
   const q = S.q.trim().toLowerCase();
-  return monthTxs(S.month).filter(t => (S.filter === 'all' || (S.filter === 'pending' ? !t.paid : t.type === S.filter)) && (!q || (t.desc || '').toLowerCase().includes(q) || (getRec(t.categoryId)?.name || '').toLowerCase().includes(q))).sort((a, b) => effDate(b).localeCompare(effDate(a)));
+  return monthTxs(S.month).filter(t => (S.filter === 'all' || (S.filter === 'pending' ? (!isDone(t) && !isCardExp(t)) : t.type === S.filter)) && (!q || (t.desc || '').toLowerCase().includes(q) || (getRec(t.categoryId)?.name || '').toLowerCase().includes(q))).sort((a, b) => effDate(b).localeCompare(effDate(a)));
 }
 function txListHtml() {
   const rows = filteredTxs(); if (!rows.length) return '<div class="empty">Nada por aqui.</div>';
@@ -398,7 +406,7 @@ function viewAcc() {
   const row = a => {
     let right = `${brl(bal[a.id])}`, extra = '';
     if (a.type === 'card') { const open = invoice(a, invKeyOf(a, t0)); right = `${brl(open.total)}<small>fatura aberta</small>`; extra = `<small>${esc(cardSub(a))}</small>`; }
-    return `<div class="item" data-a="edit-acc" data-id="${a.id}"><div class="ico" style="background:${a.color}22">${accIcon(a)}</div>
+    return `<div class="item" data-a="${a.type === 'card' ? 'open-invoice' : 'edit-acc'}" data-id="${a.id}"><div class="ico" style="background:${a.color}22">${accIcon(a)}</div>
     <div class="mid"><b>${esc(a.name)}${a.archived ? ' (arquivada)' : ''}</b><small>${ACC_TYPES[a.type]}${a.inHome === false ? ' · fora do saldo total' : ''}</small>${extra}</div>
     <div class="val ${a.type !== 'card' && bal[a.id] < 0 ? 'exp' : ''}">${right}</div></div>`;
   };
@@ -408,7 +416,7 @@ function viewAcc() {
 
 // ---------- gráficos (tela) ----------
 function chartTxs(from, to) {
-  return txs().filter(t => { const d = effDate(t); return t.type !== 'transfer' && d >= from && d <= to; }).filter(t => (!S.gcats.length || S.gcats.includes(t.categoryId || '_')) && (S.gstatus === 'all' || (S.gstatus === 'paid' ? t.paid : !t.paid)));
+  return txs().filter(t => { const d = effDate(t); return t.type !== 'transfer' && d >= from && d <= to; }).filter(t => (!S.gcats.length || S.gcats.includes(t.categoryId || '_')) && (S.gstatus === 'all' || (S.gstatus === 'paid' ? isDone(t) : !isDone(t))));
 }
 function viewCharts() {
   const y = S.gyear, mode = S.gmode, kind = S.gkind;
@@ -447,6 +455,23 @@ function viewCharts() {
   </div>`;
 }
 
+function viewInvoice() {
+  const a = getRec(S.invAcc); if (!a) { S.view = 'acc'; return viewAcc(); }
+  const key = S.invKey, inv = invoice(a, key), t0 = today(), nx = closeDate(a, shiftMonth(key, 1));
+  const items = txs().filter(t => t.accountId === a.id && t.type !== 'transfer' && invKeyTx(a, t) === key).sort((x, y) => y.date.localeCompare(x.date));
+  const pays = txs().filter(t => t.type === 'transfer' && t.toAccountId === a.id && t.date > inv.close && t.date <= nx).sort((x, y) => y.date.localeCompare(x.date));
+  const quit = inv.total > 0 && inv.remaining < 0.005, late = !quit && inv.due && inv.due < t0 && inv.close < t0;
+  const status = quit ? 'Paga' : late ? 'Vencida' : inv.close < t0 ? 'Fechada' : 'Aberta';
+  const chip = quit ? 'ok' : late ? 'err' : '';
+  return `<div class="top"><div class="monthbar"><button data-a="inv-back" aria-label="Voltar">‹</button><b>${esc(a.name)}${a.brand ? ' · ' + esc(a.brand) : ''}</b><button data-a="edit-acc" data-id="${a.id}" aria-label="Editar cartão">✎</button></div>
+    <h1>Fatura de ${monthName(key)}</h1><div class="bal">${brl(inv.total)}<small>Fecha em ${dmy(inv.close)} · Vence em ${inv.due ? dmy(inv.due) : 'defina o dia no cartão'}</small><small>${status}${inv.paid > 0 ? ` · pago ${brl(inv.paid)}` : ''}${!quit && inv.total > 0 ? ` · falta ${brl(inv.remaining)}` : ''}</small></div></div>
+  <div class="wrap">
+    <div class="card invnav"><button class="btn sm" data-a="iprev">‹ ${monthName(shiftMonth(key, -1))}</button><span class="chip ${chip}">${status}</span><button class="btn sm" data-a="inext">${monthName(shiftMonth(key, 1))} ›</button></div>
+    ${!quit && inv.total > 0 ? `<button class="btn primary big" data-a="pay-invoice" data-id="${a.id}" data-key="${key}">Pagar fatura · ${brl(inv.remaining)}</button>` : ''}
+    <div class="card"><h3>Compras desta fatura <small>${items.length}</small></h3><div class="list">${items.length ? items.map(txRow).join('') : '<div class="empty">Nenhuma compra nesta fatura.</div>'}</div></div>
+    ${pays.length ? `<div class="card"><h3>Pagamentos</h3><div class="list">${pays.map(txRow).join('')}</div></div>` : ''}
+  </div>`;
+}
 function syncChip() {
   const st = S.sync;
   if (st.state === 'off') return 'Só neste aparelho';
@@ -481,10 +506,11 @@ function viewMore() {
 }
 
 function render() {
-  const views = { home: viewHome, tx: viewTx, charts: viewCharts, budget: viewBudget, acc: viewAcc, more: viewMore };
+  const views = { home: viewHome, tx: viewTx, charts: viewCharts, budget: viewBudget, acc: viewAcc, more: viewMore, invoice: viewInvoice };
+  const act = S.view === 'invoice' ? 'acc' : S.view;
   $('#main').innerHTML = views[S.view]();
-  $('#bnav').innerHTML = NAV.map(([k, i, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
-  $('#nav').innerHTML = NAV.map(([k, i, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
+  $('#bnav').innerHTML = NAV.map(([k, i, l]) => `<button class="${act === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
+  $('#nav').innerHTML = NAV.map(([k, i, l]) => `<button class="${act === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
   const sc = $('#syncchip-side'); sc.textContent = syncChip(); sc.className = 'chip ' + (S.sync.state === 'ok' ? 'ok' : S.sync.state === 'error' ? 'err' : '');
 }
 
@@ -516,11 +542,13 @@ function txModal(t) {
     <label class="f"><span id="lbl-acc">Conta</span><select name="accountId">${opts(accs, t.accountId)}</select></label>
     <label class="f only-t">Para a conta<select name="toAccountId">${opts(accounts().filter(a => !a.archived), t.toAccountId)}</select></label>
     <label class="f not-t">Categoria<select name="categoryId"></select></label>
-    <label class="chk"><input type="checkbox" name="paid" ${t.paid ? 'checked' : ''}> <span id="lbl-paid">Pago</span></label>
-    <p class="muted" style="font-size:12.5px;margin:2px 0 0">Desmarcado = fica pendente e <b>não mexe no saldo</b> até você marcar como pago.</p>
+    <div class="paidrow"><label class="chk"><input type="checkbox" name="paid" ${t.paid ? 'checked' : ''}> <span id="lbl-paid">Pago</span></label>
+    <p class="muted" style="font-size:12.5px;margin:2px 0 0">Desmarcado = fica pendente e <b>não mexe no saldo</b> até você marcar como pago.</p></div>
+    <p class="muted cardnote hide" style="font-size:12.5px;margin:10px 0 0">💳 Compra no cartão: entra na fatura pelo dia do fechamento. Quem fica pendente é a fatura, não cada compra.</p>
     ${isNew ? `<div class="not-t"><label class="chk"><input type="checkbox" name="fixed" id="fix"> <span id="lbl-fix">Despesa fixa</span> <small class="muted">(todo mês, sem data final)</small></label>
       <label class="chk"><input type="checkbox" name="rep" id="rep"> Repetir</label>
-      <div class="rep-opts hide"><div class="row2"><label class="f">Quantidade<input name="qty" type="number" min="2" max="120" value="2" inputmode="numeric"></label><label class="f">Período<select name="period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === 'monthly' ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div></div></div>` : grpInfo}
+      <div class="rep-opts hide"><div class="row2"><label class="f">Quantidade<input name="qty" type="number" min="2" max="120" value="2" inputmode="numeric"></label><label class="f">Período<select name="period">${Object.entries(PERIODS).map(([k, v]) => `<option value="${k}" ${k === 'monthly' ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+      <label class="chk"><input type="checkbox" name="split" id="split"> Valor informado é o total (dividir pelas parcelas)</label><p class="muted" id="splitinfo" style="font-size:13px;margin:4px 0 0"></p></div></div>` : grpInfo}
     <label class="f not-t">Lembrar-me (alerta dentro do app)<select name="remind">${[['', 'Não lembrar'], ['0', 'No dia'], ['1', '1 dia antes'], ['2', '2 dias antes'], ['3', '3 dias antes'], ['5', '5 dias antes'], ['7', '7 dias antes']].map(([v, l]) => `<option value="${v}" ${String(t.remind ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="chk"><input type="checkbox" name="fav"> Salvar como favorita</label>
     <label class="f">Observação<textarea name="note" rows="2">${esc(t.note)}</textarea></label>`, {
@@ -536,12 +564,19 @@ function txModal(t) {
       const base = { type, amount, desc: fd.get('desc').trim() || (cat?.name ?? (tr ? 'Transferência' : 'Lançamento')), date: fd.get('date'), accountId: fd.get('accountId'), toAccountId: tr ? fd.get('toAccountId') : '', categoryId: tr ? '' : fd.get('categoryId'), paid: fd.get('paid') === 'on', note: fd.get('note') || '', remind: tr ? '' : (fd.get('remind') ?? '') };
       localStorage.setItem('fin.lastAcc', base.accountId);
       if (fd.get('fav') === 'on') save('favorites', { type, amount, desc: base.desc, accountId: base.accountId, toAccountId: base.toAccountId, categoryId: base.categoryId });
-      if (!isNew) { save('transactions', { ...base, ...(t.group ? { group: t.group, gidx: t.gidx, period: t.period, fixed: t.fixed } : {}) }, t.id); return; }
+      const cardAcc = getRec(base.accountId), isCardX = type === 'expense' && cardAcc && cardAcc.type === 'card';
+      if (isCardX) base.paid = true;
+      if (!isNew) {
+        const keep = t.invKey && t.date === base.date && t.accountId === base.accountId;
+        save('transactions', { ...base, ...(t.group ? { group: t.group, gidx: t.gidx, period: t.period, fixed: t.fixed } : {}), ...(keep ? { invKey: t.invKey } : {}) }, t.id); return;
+      }
       const fixed = !tr && fd.get('fixed') === 'on', rep = !tr && !fixed && fd.get('rep') === 'on';
       const n = fixed ? 24 : rep ? Math.min(120, Math.max(2, parseInt(fd.get('qty')) || 2)) : 1, period = fixed ? 'monthly' : (fd.get('period') || 'monthly');
       if (n === 1) { save('transactions', base); return; }
-      const g = uid();
-      for (let i = 0; i < n; i++) save('transactions', { ...base, date: addPeriod(base.date, period, i), desc: fixed ? base.desc : `${base.desc} (${i + 1}/${n})`, paid: i === 0 ? base.paid : false, group: g, gidx: i, period, fixed }, `${g}-${i}`);
+      let amts = Array(n).fill(base.amount);
+      if (rep && fd.get('split') === 'on') { const per = Math.floor(base.amount / n * 100) / 100; amts = Array(n).fill(per); amts[n - 1] = Math.round((base.amount - per * (n - 1)) * 100) / 100; }
+      const baseKey = isCardX ? invKeyOf(cardAcc, base.date) : null, g = uid();
+      for (let i = 0; i < n; i++) save('transactions', { ...base, amount: amts[i], date: addPeriod(base.date, period, i), desc: fixed ? base.desc : `${base.desc} (${i + 1}/${n})`, paid: isCardX ? true : (i === 0 ? base.paid : false), group: g, gidx: i, period, fixed, ...(isCardX && !fixed && period === 'monthly' ? { invKey: shiftMonth(baseKey, i) } : {}) }, `${g}-${i}`);
       toast(fixed ? 'Despesa fixa criada (próximos 24 meses)' : `${n} lançamentos criados`);
     },
   });
@@ -550,9 +585,20 @@ function txModal(t) {
     f.querySelectorAll('.only-t').forEach(e => e.classList.toggle('hide', !tr)); f.querySelectorAll('.not-t').forEach(e => e.classList.toggle('hide', tr));
     $('#lbl-acc').textContent = tr ? 'Da conta' : 'Conta'; $('#lbl-paid').textContent = type === 'income' ? 'Recebido' : type === 'expense' ? 'Pago' : 'Efetivada';
     const lf = $('#lbl-fix'); if (lf) lf.textContent = type === 'income' ? 'Receita fixa' : 'Despesa fixa';
+    const ac = getRec(f.accountId.value), cardSel = !!ac && ac.type === 'card' && type === 'expense';
+    f.querySelector('.paidrow').classList.toggle('hide', cardSel); f.querySelector('.cardnote').classList.toggle('hide', !cardSel);
+    if (isNew && !f.dataset.splitTouched) { const sp = $('#split'); if (sp) sp.checked = cardSel; }
+    updSplit();
     const cur = f.categoryId.value || t.categoryId; f.categoryId.innerHTML = '<option value="">Sem categoria</option>' + opts(cats(tr ? 'expense' : type), cur);
   };
-  f.querySelectorAll('input[name=type]').forEach(r => r.onchange = () => { f.categoryId.value = ''; upd(); }); upd();
+  const updSplit = () => {
+    const sp = $('#split'), info = $('#splitinfo'); if (!sp || !info) return;
+    const n = Math.min(120, Math.max(2, parseInt(f.qty.value) || 2)), v = parseMoney(f.amount.value);
+    info.textContent = !v ? '' : sp.checked ? `${n} × ${brl(Math.floor(v / n * 100) / 100)}` + (Math.round((v - Math.floor(v / n * 100) / 100 * n) * 100) ? ' (a última ajusta os centavos)' : '') : `${n} × ${brl(v)} = ${brl(v * n)}`;
+  };
+  f.querySelectorAll('input[name=type]').forEach(r => r.onchange = () => { f.categoryId.value = ''; upd(); });
+  f.accountId.onchange = upd; upd();
+  if (isNew) { f.addEventListener('input', updSplit); $('#split').onchange = () => { f.dataset.splitTouched = '1'; updSplit(); }; }
   if (isNew) {
     const fix = $('#fix'), rep = $('#rep'), box = f.querySelector('.rep-opts');
     fix.onchange = () => { if (fix.checked) { rep.checked = false; box.classList.add('hide'); } };
@@ -825,6 +871,10 @@ document.addEventListener('click', async e => {
     case 'lock-now': showLock(); break;
     case 'bio-on': bioRegister(); break;
     case 'bio-off': { const lk = getLock(); lk.bioId = null; setLock(lk); render(); toast('Biometria desativada'); break; }
+    case 'open-invoice': { const ac = getRec(id); if (!ac) break; S.invAcc = id; S.invKey = invKeyOf(ac, today()); S.prevView = S.view === 'invoice' ? S.prevView : S.view; S.view = 'invoice'; render(); window.scrollTo(0, 0); break; }
+    case 'inv-back': S.view = S.prevView || 'acc'; render(); break;
+    case 'iprev': S.invKey = shiftMonth(S.invKey, -1); render(); break;
+    case 'inext': S.invKey = shiftMonth(S.invKey, 1); render(); break;
     case 'nav': { S.view = el.dataset.v; render(); window.scrollTo(0, 0); const m = $('#main'); m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); break; }
     case 'mprev': S.month = shiftMonth(S.month, -1); render(); break;
     case 'mnext': S.month = shiftMonth(S.month, 1); render(); break;

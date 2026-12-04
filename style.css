@@ -217,3 +217,4 @@ body.locked #app,body.locked .modal,body.locked .toast{display:none!important}
   .toast{bottom:32px}
 }
 .logo{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#60a5fa,#2563eb);display:inline-grid;place-items:center;font-size:12px;font-weight:800;color:#fff}
+.invnav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px}

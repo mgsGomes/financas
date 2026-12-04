@@ -9,6 +9,11 @@ Contas e cartões · receitas, despesas e transferências · pago/pendente · pa
 categorias editáveis · orçamento por categoria · gráfico por categoria · busca e filtros · tema claro/escuro ·
 backup em JSON.
 
+## Novidades da versão 5
+Compras no cartão: sem "pago/pendente" por compra; cada parcela cai na fatura certa pelo fechamento; as pendências mostram só a fatura
+(com o vencimento); nova tela da fatura (toque no cartão) com compras, pagamentos e botão Pagar; opção de informar o valor total e
+dividir pelas parcelas. Não é preciso rodar o SQL de novo.
+
 ## Novidades da versão 4
 Visual novo: tema escuro premium com azul (padrão; claro e automático em Mais → Aparência), ícones de linha, menu flutuante,
 gráficos com gradiente e animações suaves. Novo ícone do app. Não é preciso rodar o SQL de novo.
