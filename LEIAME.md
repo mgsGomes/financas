@@ -9,6 +9,14 @@ Contas e cartões · receitas, despesas e transferências · pago/pendente · pa
 categorias editáveis · orçamento por categoria · gráfico por categoria · busca e filtros · tema claro/escuro ·
 backup em JSON.
 
+## Novidades da versão 4
+Visual novo: tema escuro premium com azul (padrão; claro e automático em Mais → Aparência), ícones de linha, menu flutuante,
+gráficos com gradiente e animações suaves. Novo ícone do app. Não é preciso rodar o SQL de novo.
+
+## Novidades da versão 3
+Bloqueio por PIN numérico (Mais → Segurança) com biometria opcional por aparelho · seletor de ícones em grade nas categorias ·
+opção "Contar compras do cartão no mês da fatura" (Mais → Preferências). Não é preciso rodar o SQL de novo.
+
 ## Novidades da versão 2
 Cartão com bandeira, fechamento e vencimento (fatura aberta e botão Pagar) · lançamentos pendentes que não mexem no saldo ·
 saldo previsto do mês · gráficos (mês a mês, mês, ano) com filtro por categoria · cards da tela inicial personalizáveis

@@ -153,7 +153,15 @@ function forecastEnd(k) {
   });
   return v;
 }
-const monthTxs = k => txs().filter(t => t.date && t.date.startsWith(k));
+const prefs = () => getRec('set-main') || {};
+const byInvoice = () => prefs().byInvoice === true;
+// data "efetiva": com a opção ligada, compra no cartão conta no mês de vencimento da fatura
+function effDate(t) {
+  if (t.type !== 'expense' || !byInvoice()) return t.date;
+  const a = getRec(t.accountId); if (!a || a.type !== 'card' || !a.closingDay) return t.date;
+  const key = invKeyOf(a, t.date); return dueDate(a, key) || closeDate(a, key);
+}
+const monthTxs = k => txs().filter(t => t.date && effDate(t).startsWith(k));
 function monthSums(k) {
   const m = monthTxs(k); const inc = m.filter(t => t.type === 'income'), exp = m.filter(t => t.type === 'expense');
   return { inc: sum(inc, t => t.amount), exp: sum(exp, t => t.amount), incPaid: sum(inc.filter(t => t.paid), t => t.amount), expPaid: sum(exp.filter(t => t.paid), t => t.amount), get bal() { return this.inc - this.exp; } };
@@ -213,13 +221,22 @@ function extendFixed() {
 // ---------- estado de UI ----------
 const S = { view: 'home', month: today().slice(0, 7), filter: 'all', q: '', sync: { state: 'off', msg: '' }, deferredInstall: null,
   gmode: 'bars', gyear: new Date().getFullYear(), gkind: 'both', gstatus: 'all', gcats: [] };
-const NAV = [['home', '🏠', 'Início'], ['tx', '🧾', 'Extrato'], ['charts', '📊', 'Gráficos'], ['budget', '🎯', 'Orçamento'], ['acc', '🏦', 'Contas'], ['more', '⚙️', 'Mais']];
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-5.5h4V20"/>',
+  list: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  chart: '<path d="M5 20v-8M12 20V4M19 20v-11"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+  wallet: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18v3"/><path d="M3 7.5V18a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5.5A2.5 2.5 0 0 1 3 7.5z"/><circle cx="16.5" cy="14" r="1"/>',
+  sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+};
+const ic = k => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`;
+const NAV = [['home', 'home', 'Início'], ['tx', 'list', 'Extrato'], ['charts', 'chart', 'Gráficos'], ['budget', 'target', 'Orçamento'], ['acc', 'wallet', 'Contas'], ['more', 'sliders', 'Mais']];
 
 // ---------- gráficos SVG ----------
 function donut(items, label = 'Total') {
   const total = sum(items, i => i.value); if (!total) return '';
-  const r = 52, C = 2 * Math.PI * r; let off = 0;
-  const arcs = items.map(i => { const len = (i.value / total) * C; const a = `<circle r="${r}" cx="70" cy="70" fill="none" stroke="${i.color}" stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"/>`; off += len; return a; }).join('');
+  const r = 54, C = 2 * Math.PI * r; let off = 0;
+  const arcs = items.map(i => { const len = (i.value / total) * C; const a = `<circle r="${r}" cx="70" cy="70" fill="none" stroke="${i.color}" stroke-width="15" stroke-linecap="butt" stroke-dasharray="${Math.max(len - 2, 0.01)} ${C - Math.max(len - 2, 0.01)}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"/>`; off += len; return a; }).join('');
   return `<svg width="140" height="140" viewBox="0 0 140 140">${arcs}<text x="70" y="66" text-anchor="middle" font-size="11" fill="currentColor" opacity=".6">${label}</text><text x="70" y="83" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">${brl(total).replace(/ /g, ' ')}</text></svg>`;
 }
 function barChart(groups, kind = 'both', h = 230) {
@@ -227,7 +244,7 @@ function barChart(groups, kind = 'both', h = 230) {
   groups.forEach(g => { if (showA) max = Math.max(max, g.a); if (showB) max = Math.max(max, g.b); });
   if (!max) return '<div class="empty">Sem dados para este filtro.</div>';
   const ch = H - B - T, gw = (W - L) / groups.length, nb = showA && showB ? 2 : 1, bw = Math.min(22, gw * .8 / nb);
-  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img">`;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img"><defs><linearGradient id="gi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#059669" stop-opacity=".55"/></linearGradient><linearGradient id="ge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fb7185"/><stop offset="1" stop-color="#e11d48" stop-opacity=".55"/></linearGradient></defs>`;
   [0, .5, 1].forEach(f => { const y = T + ch * (1 - f); s += `<line x1="${L}" x2="${W}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="ax">${fmtK(max * f)}</text>`; });
   groups.forEach((g, i) => {
     const cx = L + gw * i + gw / 2; let x = cx - bw * nb / 2;
@@ -258,7 +275,7 @@ function txRow(t) {
   return `<div class="item ${t.paid ? '' : 'pend'}" data-a="edit-tx" data-id="${t.id}">
     <div class="ico" style="background:${color}22">${icon}</div>
     <div class="mid"><b>${esc(t.desc || (c ? c.name : 'Lançamento'))}</b><small>${sub}</small></div>
-    <div class="val ${cls}">${sign} ${brl(t.amount)}<small>${dmy(t.date)}${st}</small></div>
+    <div class="val ${cls}">${sign} ${brl(t.amount)}<small>${dmy(t.date)}${effDate(t) !== t.date ? ' · fatura de ' + MON[+effDate(t).slice(5, 7) - 1] : ''}${st}</small></div>
     <button class="dot ${t.paid ? 'ok' : ''}" data-a="toggle-paid" data-id="${t.id}" title="${t.paid ? 'Pago/recebido' : 'Pendente: toque para marcar como pago'}">${t.paid ? '✓' : ''}</button>
   </div>`;
 }
@@ -277,8 +294,8 @@ const CARD_DEFS = {
   pendencias: ['Pendências e alertas', () => {
     const al = alerts();
     const row = x => x.kind === 'tx'
-      ? `<div class="item" data-a="edit-tx" data-id="${x.t.id}"><div class="ico" style="background:var(--bg)">${x.t.type === 'income' ? '💰' : '🧾'}</div><div class="mid"><b>${esc(x.t.desc)}</b><small class="${x.cls}">${x.label} · ${dmy(x.t.date)}</small></div><div class="val ${x.t.type === 'income' ? 'inc' : 'exp'}">${brl(x.t.amount)}</div><button class="dot" data-a="toggle-paid" data-id="${x.t.id}" title="Marcar como pago"></button></div>`
-      : `<div class="item" data-a="pay-invoice" data-id="${x.a.id}" data-key="${x.inv.key}"><div class="ico" style="background:var(--bg)">💳</div><div class="mid"><b>${esc(x.a.name)}</b><small class="${x.cls}">${x.label} · ${dmy(x.inv.due)}</small></div><div class="val exp">${brl(x.inv.remaining)}<small>pagar</small></div></div>`;
+      ? `<div class="item" data-a="edit-tx" data-id="${x.t.id}"><div class="ico" style="background:var(--surface2)">${x.t.type === 'income' ? '💰' : '🧾'}</div><div class="mid"><b>${esc(x.t.desc)}</b><small class="${x.cls}">${x.label} · ${dmy(x.t.date)}</small></div><div class="val ${x.t.type === 'income' ? 'inc' : 'exp'}">${brl(x.t.amount)}</div><button class="dot" data-a="toggle-paid" data-id="${x.t.id}" title="Marcar como pago"></button></div>`
+      : `<div class="item" data-a="pay-invoice" data-id="${x.a.id}" data-key="${x.inv.key}"><div class="ico" style="background:var(--surface2)">💳</div><div class="mid"><b>${esc(x.a.name)}</b><small class="${x.cls}">${x.label} · ${dmy(x.inv.due)}</small></div><div class="val exp">${brl(x.inv.remaining)}<small>pagar</small></div></div>`;
     return `<div class="card"><h3>Pendências e alertas <span class="chip ${al.length ? 'err' : 'ok'}">${al.length}</span></h3><div class="list">${al.length ? al.slice(0, 8).map(row).join('') + (al.length > 8 ? `<div class="empty">+ ${al.length - 8} no Extrato</div>` : '') : '<div class="empty">Nenhuma pendência 🎉</div>'}</div></div>`;
   }],
   contas: ['Contas', () => {
@@ -326,7 +343,7 @@ const CARD_DEFS = {
   }],
   objetivos: ['Objetivos', () => {
     const gs = list('goals');
-    return `<div class="card"><h3>Objetivos <a href="#" data-a="new-goal" class="lnk">+ novo</a></h3><div class="list">${gs.length ? gs.map(g => { const pct = g.target > 0 ? Math.min(100, Math.round(g.saved / g.target * 100)) : 0; return `<div class="item" data-a="edit-goal" data-id="${g.id}"><div class="ico" style="background:var(--bg)">🎯</div><div class="mid"><b>${esc(g.name)}</b><small>${brl(g.saved)} de ${brl(g.target)}${g.deadline ? ' · até ' + g.deadline.split('-').reverse().join('/') : ''}</small>${pbar(g.saved, g.target)}</div><div class="val">${pct}%</div></div>`; }).join('') : '<div class="empty">Crie metas de economia (viagem, reserva, carro…).</div>'}</div></div>`;
+    return `<div class="card"><h3>Objetivos <a href="#" data-a="new-goal" class="lnk">+ novo</a></h3><div class="list">${gs.length ? gs.map(g => { const pct = g.target > 0 ? Math.min(100, Math.round(g.saved / g.target * 100)) : 0; return `<div class="item" data-a="edit-goal" data-id="${g.id}"><div class="ico" style="background:var(--surface2)">🎯</div><div class="mid"><b>${esc(g.name)}</b><small>${brl(g.saved)} de ${brl(g.target)}${g.deadline ? ' · até ' + g.deadline.split('-').reverse().join('/') : ''}</small>${pbar(g.saved, g.target)}</div><div class="val">${pct}%</div></div>`; }).join('') : '<div class="empty">Crie metas de economia (viagem, reserva, carro…).</div>'}</div></div>`;
   }],
 };
 const CARD_DEFAULT_ON = ['pendencias', 'contas', 'cartoes', 'categorias', 'planejamento', 'favoritas', 'objetivos'];
@@ -353,12 +370,12 @@ function viewHome() {
 }
 function filteredTxs() {
   const q = S.q.trim().toLowerCase();
-  return monthTxs(S.month).filter(t => (S.filter === 'all' || (S.filter === 'pending' ? !t.paid : t.type === S.filter)) && (!q || (t.desc || '').toLowerCase().includes(q) || (getRec(t.categoryId)?.name || '').toLowerCase().includes(q))).sort((a, b) => b.date.localeCompare(a.date));
+  return monthTxs(S.month).filter(t => (S.filter === 'all' || (S.filter === 'pending' ? !t.paid : t.type === S.filter)) && (!q || (t.desc || '').toLowerCase().includes(q) || (getRec(t.categoryId)?.name || '').toLowerCase().includes(q))).sort((a, b) => effDate(b).localeCompare(effDate(a)));
 }
 function txListHtml() {
   const rows = filteredTxs(); if (!rows.length) return '<div class="empty">Nada por aqui.</div>';
   let last = '', h = '';
-  rows.forEach(t => { if (t.date !== last) { h += `<div class="daytitle">${dayLabel(t.date)}</div>`; last = t.date; } h += txRow(t); });
+  rows.forEach(t => { const ed = effDate(t); if (ed !== last) { h += `<div class="daytitle">${dayLabel(ed)}</div>`; last = ed; } h += txRow(t); });
   return h;
 }
 function viewTx() {
@@ -391,7 +408,7 @@ function viewAcc() {
 
 // ---------- gráficos (tela) ----------
 function chartTxs(from, to) {
-  return txs().filter(t => t.type !== 'transfer' && t.date >= from && t.date <= to && (!S.gcats.length || S.gcats.includes(t.categoryId || '_')) && (S.gstatus === 'all' || (S.gstatus === 'paid' ? t.paid : !t.paid)));
+  return txs().filter(t => { const d = effDate(t); return t.type !== 'transfer' && d >= from && d <= to; }).filter(t => (!S.gcats.length || S.gcats.includes(t.categoryId || '_')) && (S.gstatus === 'all' || (S.gstatus === 'paid' ? t.paid : !t.paid)));
 }
 function viewCharts() {
   const y = S.gyear, mode = S.gmode, kind = S.gkind;
@@ -405,7 +422,7 @@ function viewCharts() {
       <div class="list" style="margin-top:8px">${g.map(x => `<div class="item" data-a="gmonth" data-m="${x.k}"><div class="mid"><b>${monthName(x.k)}</b></div><div class="val"><span class="inc">${brl(x.a)}</span> <span class="exp">${brl(x.b)}</span><small>saldo ${brl(x.a - x.b)}</small></div></div>`).join('')}</div></div>`;
   } else if (mode === 'month') {
     const [yy, mm] = S.month.split('-').map(Number), nd = lastDay(yy, mm);
-    const g = Array.from({ length: nd }, (_, i) => { const d = `${S.month}-${pad(i + 1)}`; const l = all.filter(t => t.date === d); return { l: (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : '', a: sum(l.filter(t => t.type === 'income'), t => t.amount), b: sum(l.filter(t => t.type === 'expense'), t => t.amount) }; });
+    const g = Array.from({ length: nd }, (_, i) => { const d = `${S.month}-${pad(i + 1)}`; const l = all.filter(t => effDate(t) === d); return { l: (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : '', a: sum(l.filter(t => t.type === 'income'), t => t.amount), b: sum(l.filter(t => t.type === 'expense'), t => t.amount) }; });
     chart = `<div class="card"><h3>${monthLabel(S.month)}, dia a dia</h3>${barChart(g, kind)}<div class="legend2"><span><i class="bi"></i>Ganhos</span><span><i class="be"></i>Gastos</span></div></div>`;
   } else {
     const pv = chartTxs(`${y - 1}-01-01`, `${y - 1}-12-31`), pi = sum(pv.filter(t => t.type === 'income'), t => t.amount), pe = sum(pv.filter(t => t.type === 'expense'), t => t.amount);
@@ -419,7 +436,7 @@ function viewCharts() {
   const chips = `<div class="chips nopad"><button class="${!S.gcats.length ? 'on' : ''}" data-a="gcat" data-id="">Todas</button>${kc.map(c => `<button class="${S.gcats.includes(c.id) ? 'on' : ''}" data-a="gcat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}<button class="${S.gcats.includes('_') ? 'on' : ''}" data-a="gcat" data-id="_">❓ Sem categoria</button></div>`;
   const seg = (k, arr, cur) => `<div class="seg2">${arr.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-a="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
   const nav = mode === 'month' ? monthBar() : `<div class="monthbar"><button data-a="yprev" aria-label="Ano anterior">‹</button><b>${y}</b><button data-a="ynext" aria-label="Próximo ano">›</button></div>`;
-  const listAll = all.filter(t => kind === 'both' || t.type === kind).sort((a, b) => b.date.localeCompare(a.date));
+  const listAll = all.filter(t => kind === 'both' || t.type === kind).sort((a, b) => effDate(b).localeCompare(effDate(a)));
   return `<div class="top" style="padding-bottom:22px">${nav}<div style="font-size:14px;opacity:.95">Ganhos <b>${brl(inc)}</b> · Gastos <b>${brl(exp)}</b> · Saldo <b>${brl(inc - exp)}</b></div></div>
   <div class="wrap plain" style="margin-top:12px">
     <div class="card filters">${seg('gmode', [['bars', 'Mês a mês'], ['month', 'Mês'], ['year', 'Ano']], mode)}${seg('gkind', [['both', 'Ganhos e gastos'], ['income', 'Ganhos'], ['expense', 'Gastos']], kind)}${seg('gstatus', [['all', 'Tudo'], ['paid', 'Realizado'], ['pending', 'Previsto']], S.gstatus)}
@@ -440,10 +457,14 @@ function syncChip() {
   return 'Sincronizado' + (st.last ? ' · ' + new Date(st.last).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
 }
 function viewMore() {
-  const cfg = loadCfg(); const theme = localStorage.getItem('fin.theme') || 'auto';
+  const cfg = loadCfg(); const theme = localStorage.getItem('fin.theme') || 'dark'; const lk = getLock();
   const catRow = c => `<div class="item" data-a="edit-cat" data-id="${c.id}"><div class="ico" style="background:${c.color}22">${c.icon}</div><div class="mid"><b>${esc(c.name)}</b></div></div>`;
   return `<div class="pagehead"><h2>Mais</h2></div><div class="wrap plain">
   <div class="card"><h3>Tela inicial</h3><button class="btn" data-a="cards-cfg">Personalizar cards da tela inicial</button></div>
+  <div class="card"><h3>Segurança <span class="chip ${lk ? 'ok' : ''}">${lk ? 'PIN ativo' : 'sem PIN'}</span></h3>${!canCrypto() ? '<p class="muted" style="margin:0">O PIN precisa que o app seja aberto por HTTPS (o endereço do GitHub Pages).</p>' : !lk ? '<p class="muted" style="margin:0 0 10px">Proteja o app com um PIN numérico neste aparelho. A senha da sua conta (nuvem) é outra coisa.</p><button class="btn primary" data-a="pin-create">Criar PIN</button>' : `<div class="btns"><button class="btn" data-a="lock-now">Bloquear agora</button><button class="btn" data-a="pin-change">Trocar PIN</button><button class="btn danger" data-a="pin-remove">Remover PIN</button></div>
+    <label class="f">Pedir o PIN ao voltar para o app<select id="lock-timeout">${[[0, 'Sempre'], [1, 'Após 1 minuto fora'], [5, 'Após 5 minutos fora'], [15, 'Após 15 minutos fora']].map(([v, l]) => `<option value="${v}" ${lk.timeout === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${S.bioAvail ? (lk.bioId ? '<p class="muted" style="margin:12px 0 6px">Biometria (digital ou rosto) ativada neste aparelho.</p><button class="btn sm" data-a="bio-off">Desativar biometria</button>' : '<div style="margin-top:12px"><button class="btn" data-a="bio-on">Ativar digital / rosto</button></div>') : '<p class="muted" style="font-size:13px;margin:12px 0 0">Biometria não disponível neste aparelho ou navegador.</p>'}`}</div>
+  <div class="card"><h3>Preferências</h3><label class="chk" style="margin:0"><input type="checkbox" id="pref-inv" ${byInvoice() ? 'checked' : ''}> Contar compras do cartão no mês da fatura</label><p class="muted" style="font-size:13px;margin:6px 0 0">Ligado: uma compra feita depois do fechamento aparece nas despesas do mês em que a fatura vence (mês, Extrato e gráficos). Vale para todos os seus aparelhos.</p></div>
   <div class="card"><h3>Sincronização <span class="chip ${S.sync.state === 'ok' ? 'ok' : S.sync.state === 'error' ? 'err' : ''}">${syncChip()}</span></h3>
     ${cfg && cfg.access ? `<p class="muted" style="margin:0 0 10px">Conectado como <b>${esc(cfg.email)}</b>. Os dados ficam salvos neste aparelho e sincronizam quando houver internet.</p>${S.sync.msg ? `<p class="exp">${esc(S.sync.msg)}</p>` : ''}<div class="btns"><button class="btn primary" data-a="sync-now">Sincronizar agora</button><button class="btn danger" data-a="logout">Sair</button></div>` :
       `<p class="muted" style="margin:0">Use o mesmo projeto Supabase e a mesma conta no celular e no computador (veja o LEIAME).</p>
@@ -462,8 +483,8 @@ function viewMore() {
 function render() {
   const views = { home: viewHome, tx: viewTx, charts: viewCharts, budget: viewBudget, acc: viewAcc, more: viewMore };
   $('#main').innerHTML = views[S.view]();
-  $('#bnav').innerHTML = NAV.map(([k, i, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}"><span class="ic">${i}</span>${l}</button>`).join('');
-  $('#nav').innerHTML = NAV.map(([k, i, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}">${i} ${l}</button>`).join('');
+  $('#bnav').innerHTML = NAV.map(([k, i, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
+  $('#nav').innerHTML = NAV.map(([k, i, l]) => `<button class="${S.view === k ? 'on' : ''}" data-a="nav" data-v="${k}">${ic(i)}<span>${l}</span></button>`).join('');
   const sc = $('#syncchip-side'); sc.textContent = syncChip(); sc.className = 'chip ' + (S.sync.state === 'ok' ? 'ok' : S.sync.state === 'error' ? 'err' : '');
 }
 
@@ -556,15 +577,40 @@ function accModal(a) {
   const upd = () => { const c = f.type.value === 'card'; f.querySelector('.card-opts').classList.toggle('hide', !c); $('#lbl-init').textContent = c ? 'Fatura/saldo inicial (negativo = dívida)' : 'Saldo inicial'; };
   f.type.onchange = upd; upd();
 }
+const ICON_GROUPS = [
+  ['Comida', '🍽️ 🍕 🍔 🍟 🌭 🍿 🍣 🍜 🍝 🥗 🥪 🌮 🍳 🥐 🍞 🧀 🍎 🍌 🍇 🥦 🥩 🍗 🍦 🍰 🍩 🍫 ☕ 🍺 🍷 🥤 🧃 🛒'],
+  ['Casa', '🏠 🏡 🛋️ 🛏️ 🚿 🛁 🧹 🧺 🧽 🔧 🔨 🛠️ 💡 🔌 🪴 🔑 🚪 🪑 🧯 📦'],
+  ['Transporte', '🚗 🚕 🚖 🚌 🚇 🚆 🚲 🛵 🏍️ 🛴 ⛽ 🅿️ 🛞 🚚 ✈️ 🚁 🚢 ⛴️ 🛣️ 🧭'],
+  ['Saúde', '💊 🩺 🏥 🦷 🩹 💉 🧴 🏋️ 🧘 🏃 🚴 ❤️ 🧠 👓 🧬 🩻'],
+  ['Lazer', '🎮 🎬 🎵 🎧 🎤 🎸 🎟️ 🎭 🎨 📺 📷 🏖️ 🎡 🎳 ⚽ 🏀 🎲 🧩 🎯 🏕️ 🎣'],
+  ['Trabalho', '📚 📖 🎓 ✏️ 📝 💻 🖥️ 📱 🖨️ 📎 💼 🗂️ 📊 📅 🔬 🧪 🏫'],
+  ['Dinheiro', '💰 💵 💳 🏦 🪙 📈 📉 💸 🧾 🤝 🎁 💎 🏷️ 🧮 💲 🏧'],
+  ['Pessoas e pets', '🐶 🐱 🐾 👶 🍼 👪 👗 👟 💄 💇 ✂️ 🧸 🎂 🎈 💐 🧳'],
+  ['Outros', '⭐ 📦 ❓ 🔔 📌 🌍 ☂️ 🧰 🔒 🚨 ✅ 🎄 🕯️ 🙏'],
+];
+function iconPicker(cur, color) {
+  return `<div class="f" style="margin-top:10px"><span class="muted" style="font-size:13px">Ícone</span>
+    <button type="button" class="iconbtn" id="iconbtn" style="background:${color}22">${esc(cur)}<small>trocar</small></button><input type="hidden" name="icon" value="${esc(cur)}"></div>
+    <div class="picker hide" id="picker"><div class="ptabs">${ICON_GROUPS.map((g, i) => `<button type="button" data-g="${i}" class="${i === 0 ? 'on' : ''}">${g[0]}</button>`).join('')}</div><div class="pgrid" id="pgrid"></div></div>`;
+}
+function wireIconPicker(f) {
+  const grid = $('#pgrid'), pk = $('#picker'), btn = $('#iconbtn');
+  const show = i => { grid.innerHTML = ICON_GROUPS[i][1].split(' ').map(e => `<button type="button" data-e="${e}">${e}</button>`).join(''); pk.querySelectorAll('.ptabs button').forEach(b => b.classList.toggle('on', +b.dataset.g === i)); };
+  btn.onclick = () => { pk.classList.toggle('hide'); if (!pk.classList.contains('hide') && !grid.innerHTML) { const cur = f.icon.value; const gi = ICON_GROUPS.findIndex(g => g[1].split(' ').includes(cur)); show(gi < 0 ? 0 : gi); } };
+  pk.querySelector('.ptabs').onclick = e => { const b = e.target.closest('button'); if (b) show(+b.dataset.g); };
+  grid.onclick = e => { const b = e.target.closest('button'); if (!b) return; f.icon.value = b.dataset.e; btn.firstChild.textContent = b.dataset.e; pk.classList.add('hide'); };
+  f.color.oninput = () => { btn.style.background = f.color.value + '22'; };
+}
 function catModal(c) {
   const isNew = !c.id; c = { name: '', icon: '📦', kind: 'expense', color: PALETTE[Math.floor(Math.random() * PALETTE.length)], ...c };
   openModal(isNew ? 'Nova categoria' : 'Editar categoria', `
     <label class="f">Nome<input name="name" value="${esc(c.name)}" required></label>
-    <label class="f">Ícone (emoji)<input name="icon" value="${esc(c.icon)}" maxlength="4"></label>
-    <label class="f">Cor<input name="color" type="color" value="${c.color}"></label>`, {
+    <label class="f">Cor<input name="color" type="color" value="${c.color}"></label>
+    ${iconPicker(c.icon || '📦', c.color)}`, {
     onDelete: isNew ? null : () => del(c.id),
     onSubmit: fd => { save('categories', { name: fd.get('name').trim(), icon: fd.get('icon') || '📦', kind: c.kind, color: fd.get('color') }, c.id); },
   });
+  wireIconPicker($('#mform'));
 }
 function budModal(catId) {
   const c = getRec(catId), cur = list('budgets').find(b => b.categoryId === catId);
@@ -664,6 +710,87 @@ async function importJson(file) {
   } catch { toast('Arquivo inválido'); }
 }
 
+
+// ---------- bloqueio por PIN + biometria (por aparelho) ----------
+const LOCK_KEY = 'fin.lock';
+const getLock = () => { try { return JSON.parse(localStorage.getItem(LOCK_KEY)); } catch { return null; } };
+const setLock = l => l ? localStorage.setItem(LOCK_KEY, JSON.stringify(l)) : localStorage.removeItem(LOCK_KEY);
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const canCrypto = () => !!(window.crypto && crypto.subtle);
+async function hashPin(pin, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(salt), iterations: 150000, hash: 'SHA-256' }, key, 256));
+}
+const verifyPin = async (lk, pin) => (await hashPin(pin, lk.salt)) === lk.hash;
+let locked = false, pinBuf = '', lockTimer = null, busy = false;
+const lockWait = () => Math.max(0, Math.ceil(((+localStorage.getItem('fin.lockUntil') || 0) - Date.now()) / 1000));
+function showLock() {
+  if (!getLock()) return; locked = true; pinBuf = ''; S.lockMode = ''; document.body.classList.add('locked'); $('#lock').classList.remove('hidden'); renderLock();
+  if (getLock().bioId) setTimeout(tryBio, 250);
+}
+function unlock() {
+  locked = false; pinBuf = ''; S.hiddenAt = null; clearInterval(lockTimer); document.body.classList.remove('locked'); $('#lock').classList.add('hidden'); $('#lock').innerHTML = '';
+  render(); if (S.toastPending) { S.toastPending = false; const n = alerts().length; if (n) toast(`Você tem ${n} pendência${n > 1 ? 's' : ''} para ver`); }
+}
+function renderLock(msg = '', shake = false) {
+  const lk = getLock(), el = $('#lock'); if (!lk) return;
+  if (S.lockMode === 'forgot') {
+    const cfg = loadCfg(), can = cfg && cfg.url && cfg.email;
+    el.innerHTML = `<div class="lockbox"><div class="lk-ico">🔑</div><h2>Esqueci o PIN</h2>${can ? `<p class="muted">Para remover o PIN, confirme a senha da sua conta (${esc(cfg.email)}). Seus dados continuam salvos.</p><input id="fg-pass" type="password" class="lk-input" placeholder="Senha da conta" autocomplete="current-password"><p class="exp">${esc(msg)}</p><button class="btn primary big" data-a="forgot-ok">Remover PIN</button>` : `<p class="muted">Este aparelho não está conectado à nuvem. A única saída é apagar os dados deste aparelho, e eles não podem ser recuperados sem sincronização.</p><button class="btn danger big" data-a="forgot-wipe">Apagar dados e remover PIN</button>`}<button class="btn big" data-a="forgot-back" style="margin-top:10px">Voltar</button></div>`;
+    return;
+  }
+  const w = lockWait();
+  const dots = Array.from({ length: lk.len }, (_, i) => `<i class="${i < pinBuf.length ? 'on' : ''}"></i>`).join('');
+  const key = d => `<button type="button" class="k" data-a="lk-digit" data-d="${d}" ${w ? 'disabled' : ''}>${d}</button>`;
+  el.innerHTML = `<div class="lockbox"><div class="lk-ico">🔒</div><h2>Minhas Finanças</h2><p class="muted" id="lk-msg">${w ? `Muitas tentativas. Aguarde ${w} s.` : esc(msg) || 'Digite o PIN'}</p>
+    <div class="dots ${shake ? 'shake' : ''}">${dots}</div>
+    <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(key).join('')}${lk.bioId ? '<button type="button" class="k ghost" data-a="lk-bio" title="Digital ou rosto">🖐️</button>' : '<span></span>'}${key(0)}<button type="button" class="k ghost" data-a="lk-back" aria-label="Apagar">⌫</button></div>
+    <a href="#" class="lnk" data-a="pin-forgot">Esqueci o PIN</a></div>`;
+  clearInterval(lockTimer); if (w) lockTimer = setInterval(() => { if (!lockWait()) { clearInterval(lockTimer); renderLock(); } else renderLock(msg); }, 1000);
+}
+async function tryUnlockWithPin() {
+  const lk = getLock(); if (busy || pinBuf.length !== lk.len || lockWait()) return; busy = true;
+  try {
+    if (await verifyPin(lk, pinBuf)) { localStorage.removeItem('fin.lockFails'); localStorage.removeItem('fin.lockUntil'); busy = false; unlock(); return; }
+    const f = (+localStorage.getItem('fin.lockFails') || 0) + 1; localStorage.setItem('fin.lockFails', f); pinBuf = '';
+    if (f % 5 === 0) { const sec = Math.min(900, 30 * 2 ** (f / 5 - 1)); localStorage.setItem('fin.lockUntil', Date.now() + sec * 1000); renderLock('', true); }
+    else renderLock(`PIN incorreto (${5 - f % 5} tentativa${5 - f % 5 > 1 ? 's' : ''} antes da pausa)`, true);
+  } finally { busy = false; }
+}
+async function tryBio() {
+  const lk = getLock(); if (!locked || !lk?.bioId || lockWait()) return;
+  try {
+    await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(lk.bioId) }], userVerification: 'required', timeout: 60000 } });
+    unlock();
+  } catch { /* cancelou ou falhou: segue no PIN */ }
+}
+async function bioRegister() {
+  const lk = getLock(); if (!lk) return;
+  try {
+    const cred = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Minhas Finanças' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'financas', displayName: 'Minhas Finanças' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' }, timeout: 60000, attestation: 'none' } });
+    lk.bioId = b64(cred.rawId); setLock(lk); toast('Biometria ativada'); render();
+  } catch { toast('Não foi possível ativar a biometria'); }
+}
+function pinModal(mode) {
+  const lk = getLock(); const inp = (n, l) => `<label class="f">${l}<input class="pin-in" name="${n}" type="password" inputmode="numeric" maxlength="6" autocomplete="off" required></label>`;
+  openModal(mode === 'create' ? 'Criar PIN' : mode === 'change' ? 'Trocar PIN' : 'Remover PIN',
+    `${mode !== 'create' ? inp('cur', 'PIN atual') : ''}${mode !== 'remove' ? inp('p1', 'Novo PIN (4 a 6 dígitos)') + inp('p2', 'Repita o PIN') : ''}`, {
+    submitLabel: mode === 'remove' ? 'Remover' : 'Salvar',
+    onSubmit: fd => {
+      (async () => {
+        if (!canCrypto()) { toast('O PIN precisa de HTTPS (use o endereço do GitHub Pages)'); return; }
+        if (mode !== 'create' && !(await verifyPin(lk, fd.get('cur')))) { toast('PIN atual incorreto'); return; }
+        if (mode === 'remove') { setLock(null); closeModal(); render(); toast('PIN removido'); return; }
+        const p1 = fd.get('p1'); if (!/^\d{4,6}$/.test(p1)) { toast('Use de 4 a 6 números'); return; } if (p1 !== fd.get('p2')) { toast('Os PINs não são iguais'); return; }
+        const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+        setLock({ salt, hash: await hashPin(p1, salt), len: p1.length, timeout: lk?.timeout ?? 1, bioId: lk?.bioId || null });
+        closeModal(); render(); toast(mode === 'create' ? 'PIN criado' : 'PIN alterado');
+      })(); return false;
+    },
+  });
+}
+
 // ---------- eventos ----------
 function payInvoice(accId, key) {
   const a = getRec(accId), inv = invoice(a, key); const from = accounts().find(x => x.type !== 'card' && !x.archived);
@@ -679,8 +806,26 @@ document.addEventListener('click', async e => {
     if (a === 'card-toggle') cfg[i].on = !cfg[i].on; else { const j = a === 'card-up' ? i - 1 : i + 1; [cfg[i], cfg[j]] = [cfg[j], cfg[i]]; }
     saveCards(cfg); const top = $('.sheet')?.scrollTop; cardsModal(); if (top) $('.sheet').scrollTop = top; return;
   }
+  if (a === 'lk-digit') { if (!locked || busy || lockWait()) return; const lk = getLock(); if (pinBuf.length < lk.len) { pinBuf += el.dataset.d; renderLock(); tryUnlockWithPin(); } return; }
+  if (a === 'lk-back') { pinBuf = pinBuf.slice(0, -1); renderLock(); return; }
+  if (a === 'lk-bio') { tryBio(); return; }
+  if (a === 'pin-forgot') { S.lockMode = 'forgot'; renderLock(); return; }
+  if (a === 'forgot-back') { S.lockMode = ''; pinBuf = ''; renderLock(); return; }
+  if (a === 'forgot-ok') {
+    const cfg = loadCfg(), pass = $('#fg-pass').value; if (!pass) { renderLock('Digite a senha.'); return; }
+    try { await authCall('login', cfg.url, cfg.anon, cfg.email, pass); setLock(null); localStorage.removeItem('fin.lockFails'); localStorage.removeItem('fin.lockUntil'); unlock(); toast('PIN removido'); }
+    catch (err) { S.lockMode = 'forgot'; renderLock(err.message === 'Failed to fetch' ? 'Sem internet para confirmar a senha.' : 'Senha incorreta.'); }
+    return;
+  }
+  if (a === 'forgot-wipe') { if (confirm('Apagar TODOS os dados deste aparelho e remover o PIN?')) { await DB.clear(); R.clear(); await seedDefaults(); setLock(null); unlock(); toast('Dados locais apagados'); } return; }
   switch (a) {
-    case 'nav': S.view = el.dataset.v; render(); window.scrollTo(0, 0); break;
+    case 'pin-create': pinModal('create'); break;
+    case 'pin-change': pinModal('change'); break;
+    case 'pin-remove': pinModal('remove'); break;
+    case 'lock-now': showLock(); break;
+    case 'bio-on': bioRegister(); break;
+    case 'bio-off': { const lk = getLock(); lk.bioId = null; setLock(lk); render(); toast('Biometria desativada'); break; }
+    case 'nav': { S.view = el.dataset.v; render(); window.scrollTo(0, 0); const m = $('#main'); m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); break; }
     case 'mprev': S.month = shiftMonth(S.month, -1); render(); break;
     case 'mnext': S.month = shiftMonth(S.month, 1); render(); break;
     case 'yprev': S.gyear--; render(); break;
@@ -723,16 +868,36 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; $('#txlist').innerHTML = txListHtml(); }
   if (e.target.classList && e.target.classList.contains('money')) maskMoney(e.target, e.data);
+  if (e.target.classList && e.target.classList.contains('pin-in')) e.target.value = e.target.value.replace(/\D/g, '');
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'lock-timeout') { const lk = getLock(); lk.timeout = +e.target.value; setLock(lk); toast('Salvo'); }
+  if (e.target.id === 'pref-inv') { save('settings', { ...strip(prefs()), byInvoice: e.target.checked }, 'set-main'); render(); }
   if (e.target.id === 'theme') { localStorage.setItem('fin.theme', e.target.value); applyTheme(); }
   if (e.target.id === 'importfile' && e.target.files[0]) { importJson(e.target.files[0]); e.target.value = ''; }
 });
-function applyTheme() { const t = localStorage.getItem('fin.theme') || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
+function applyTheme() {
+  const t = localStorage.getItem('fin.theme') || 'dark';
+  const r = t === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : t;
+  document.documentElement.dataset.theme = r;
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = r === 'light' ? '#f3f5fb' : '#0a0e17';
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (localStorage.getItem('fin.theme') === 'auto') applyTheme(); });
+document.addEventListener('keydown', e => {
+  if (!locked || S.lockMode === 'forgot' || busy || lockWait()) return; const lk = getLock();
+  if (/^\d$/.test(e.key) && pinBuf.length < lk.len) { pinBuf += e.key; renderLock(); tryUnlockWithPin(); }
+  else if (e.key === 'Backspace') { pinBuf = pinBuf.slice(0, -1); renderLock(); }
+});
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.deferredInstall = e; });
 window.addEventListener('online', () => sync());
 window.addEventListener('offline', () => { if (loadCfg()?.access) setSync('offline'); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { sync(); if ($('#modal').classList.contains('hidden')) { extendFixed(); render(); } } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { if (!locked && S.hiddenAt == null) S.hiddenAt = Date.now(); return; }
+  const lk = getLock();
+  if (lk && !locked && S.hiddenAt != null && Date.now() - S.hiddenAt >= lk.timeout * 60000) showLock();
+  S.hiddenAt = null;
+  sync(); if (!locked && $('#modal').classList.contains('hidden')) { extendFixed(); render(); }
+});
 setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 60000);
 
 // ---------- inicialização ----------
@@ -743,8 +908,11 @@ setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 60000
   await seedDefaults();
   extendFixed();
   if (loadCfg()?.access) S.sync.state = 'idle';
+  S.toastPending = true;
+  if (getLock() && canCrypto()) showLock();
   render();
-  const n = alerts().length; if (n) toast(`Você tem ${n} pendência${n > 1 ? 's' : ''} para ver`);
+  if (!locked) { S.toastPending = false; const n = alerts().length; if (n) toast(`Você tem ${n} pendência${n > 1 ? 's' : ''} para ver`); }
+  if (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(v => { S.bioAvail = !!v; if (!locked && S.view === 'more') render(); }).catch(() => { });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   sync();
 })();
