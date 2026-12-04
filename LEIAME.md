@@ -65,3 +65,6 @@ Dentro da pasta: `python3 -m http.server 8000` e abra http://localhost:8000
 
 ## Versão 7
 - Lista de despesas do mês: compras do cartão aparecem como um registro por fatura (total, situação); tocar abre a fatura com todas as compras.
+
+## Versão 8
+- Lista de despesas: a fatura aparece no mês em que vence, com o total da fatura inteira.
